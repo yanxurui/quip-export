@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Unique label for this launch agent -->
+    <key>Label</key>
+    <string>com.user.quip-exporter</string>
+
+    <!-- Command to run -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>/Users/yxr/Documents/programming/scripts/quip-sync/quip_exporter.py</string>
+        <string>--days</string>
+        <string>1</string>
+    </array>
+
+    <!-- Environment variables (set your token here) -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>QUIP_ACCESS_TOKEN</key>
+        <string>YOUR_TOKEN_HERE</string>
+    </dict>
+
+    <!-- Run daily at 2:00 AM -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>2</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <!-- Working directory -->
+    <key>WorkingDirectory</key>
+    <string>/Users/yxr/Documents/programming/scripts/quip-sync</string>
+
+    <!-- Log files -->
+    <key>StandardOutPath</key>
+    <string>/tmp/quip-exporter.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/quip-exporter.error.log</string>
+
+    <!-- Run even if previous instance failed -->
+    <key>RunAtLoad</key>
+    <false/>
+</dict>
+</plist>
