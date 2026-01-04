@@ -91,7 +91,7 @@ def export_document(client, thread, output_dir):
 
     Args:
         client: QuipClient instance
-        thread: Thread/document dict from API
+        thread: Thread/document dict from API (structure: {"thread": {...}, "html": "...", ...})
         output_dir: Output directory path
     """
     thread_id = thread['thread']['id']
@@ -99,7 +99,7 @@ def export_document(client, thread, output_dir):
     updated_usec = thread['thread']['updated_usec']
 
     # Get full thread content if not already included
-    if 'html' not in thread['thread']:
+    if 'html' not in thread:
         print(f"  Fetching full content for: {title}")
         full_thread = client.get_thread(thread_id)
         if not full_thread:
@@ -114,8 +114,8 @@ def export_document(client, thread, output_dir):
     filename = f"{date_str}_{thread_id}_{safe_title}.html"
     filepath = output_dir / filename
 
-    # Save HTML content
-    html_content = thread['thread'].get('html', '')
+    # Save HTML content (html is at top level, not nested in thread)
+    html_content = thread.get('html', '')
 
     # Create a complete HTML document
     full_html = f"""<!DOCTYPE html>
@@ -137,9 +137,6 @@ def export_document(client, thread, output_dir):
     </style>
 </head>
 <body>
-    <h1>{title}</h1>
-    <p><small>Document ID: {thread_id} | Last Updated: {timestamp.strftime("%Y-%m-%d %H:%M:%S")}</small></p>
-    <hr>
     {html_content}
 </body>
 </html>"""
@@ -193,13 +190,21 @@ def export_all_documents(client, output_dir, days=None):
             print("Error fetching threads")
             break
 
-        threads = result
-        if not threads:
+        # API returns a dict: {thread_id: thread_data, ...}
+        # Each thread_data has structure: {"thread": {...}, "html": "...", "user_ids": [...], ...}
+        threads_dict = result
+        if not threads_dict:
             break
+
+        # Convert dict values to list
+        threads_list = list(threads_dict.values())
+
+        # Sort by updated_usec (most recent first) to maintain order
+        threads_list.sort(key=lambda t: t['thread']['updated_usec'], reverse=True)
 
         # Filter by date if specified
         filtered_threads = []
-        for thread in threads:
+        for thread in threads_list:
             thread_updated = thread['thread']['updated_usec']
 
             if min_updated_usec is None or thread_updated >= min_updated_usec:
@@ -211,11 +216,12 @@ def export_all_documents(client, output_dir, days=None):
         all_threads.extend(filtered_threads)
 
         # If we got fewer than 100 threads or we've filtered out older threads, we're done
-        if len(threads) < 100 or (min_updated_usec and len(filtered_threads) < len(threads)):
+        if len(threads_dict) < 100 or (min_updated_usec and len(filtered_threads) < len(threads_list)):
             break
 
-        # Update max_updated_usec for pagination
-        max_updated_usec = threads[-1]['thread']['updated_usec']
+        # Update max_updated_usec for pagination (use the oldest thread in this batch)
+        if threads_list:
+            max_updated_usec = threads_list[-1]['thread']['updated_usec']
 
         # Be nice to the API
         time.sleep(0.5)
@@ -320,7 +326,7 @@ def main():
         print("Error: Could not authenticate with provided token")
         sys.exit(1)
 
-    print(f"Authenticated as: {user['name']} ({user['email']})\n")
+    print(f"Authenticated as: {user['name']} (ID: {user['id']})\n")
 
     # Export documents
     export_all_documents(client, args.output, days)
