@@ -62,15 +62,30 @@ python quip_exporter.py --days 1 --output ~/Documents/quip_backups
 
 ## Output Format
 
-Exported documents are saved as:
+Exported documents are saved as HTML files directly in the output
+directory:
+
 ```
-{timestamp}_{document_id}_{title}.html
+{output}/
+├── {title}.html
+└── .quip_index.json
 ```
 
 For example:
+
 ```
-20260103_ABC123XYZ_Project_Roadmap_2025.html
+quip_exports/Travel Plan.html
 ```
+
+Filenames are keyed by the document title, so re-exporting an existing
+document overwrites the previous file instead of creating duplicates.
+A hidden `.quip_index.json` maps each Quip document ID to its current
+filename so that:
+
+- If a document's title changes, the old file is deleted on the next
+  export.
+- If two different documents share the same title, the second one is
+  saved with a short ID suffix to disambiguate (e.g. `Notes (KFUAAA).html`).
 
 Each export also generates an `export_metadata.json` file with details about all exported documents.
 

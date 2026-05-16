@@ -25,6 +25,7 @@ class QuipClient:
     """Minimal Quip API client for exporting documents."""
 
     BASE_URL = "https://platform.quip.com/1"
+    MAX_THREADS_PER_REQUEST = 50  # Quip API limit for threads/recent endpoint
 
     def __init__(self, access_token):
         self.access_token = access_token
@@ -48,15 +49,17 @@ class QuipClient:
         """Get information about the authenticated user."""
         return self._make_request("users/current")
 
-    def get_recent_threads(self, max_updated_usec=None, count=100):
+    def get_recent_threads(self, max_updated_usec=None, count=None):
         """
         Get recently updated threads.
 
         Args:
             max_updated_usec: Only return threads updated before this timestamp (microseconds)
-            count: Number of threads to return (default 100, max 100)
+            count: Number of threads to return (default: MAX_THREADS_PER_REQUEST)
         """
-        params = {"count": min(count, 100)}
+        if count is None:
+            count = self.MAX_THREADS_PER_REQUEST
+        params = {"count": min(count, self.MAX_THREADS_PER_REQUEST)}
         if max_updated_usec:
             params["max_updated_usec"] = max_updated_usec
 
@@ -85,18 +88,65 @@ def sanitize_filename(filename):
     return filename or "untitled"
 
 
-def export_document(client, thread, output_dir):
+INDEX_FILENAME = ".quip_index.json"
+
+
+def _load_index(output_dir):
+    """Load the thread_id → base_name index used to detect renames/collisions."""
+    index_path = output_dir / INDEX_FILENAME
+    if not index_path.exists():
+        return {}
+    try:
+        with open(index_path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"  ! Could not read index {index_path}: {e}; starting fresh")
+        return {}
+
+
+def _save_index(output_dir, index):
+    """Persist the thread_id → base_name index."""
+    index_path = output_dir / INDEX_FILENAME
+    try:
+        with open(index_path, 'w', encoding='utf-8') as f:
+            json.dump(index, f, indent=2, ensure_ascii=False, sort_keys=True)
+    except OSError as e:
+        print(f"  ! Could not write index {index_path}: {e}")
+
+
+def _pick_base_name(safe_title, thread_id, index):
     """
-    Export a single document to disk.
+    Choose a base filename for this thread.
+
+    Defaults to the (sanitized) title. If a different thread already owns
+    that name in the index, append a short suffix derived from the thread
+    ID to disambiguate without ever putting the full ID in the name.
+    """
+    candidate = safe_title
+    owner = next((tid for tid, name in index.items() if name == candidate), None)
+    if owner is None or owner == thread_id:
+        return candidate
+    suffix = thread_id[:6]
+    return f"{safe_title} ({suffix})"
+
+
+def export_document(client, thread, output_dir, index):
+    """
+    Export a single document to disk as HTML.
+
+    Files are named ``{title}.html``. The ``index`` dict (mapping
+    ``thread_id`` → ``base_name``) is consulted to delete the previous
+    file when a document's title changes and to disambiguate name
+    collisions between different documents.
 
     Args:
         client: QuipClient instance
         thread: Thread/document dict from API (structure: {"thread": {...}, "html": "...", ...})
-        output_dir: Output directory path
+        output_dir: Output directory for HTML files
+        index: Mutable dict of thread_id → base_name, updated in place
     """
     thread_id = thread['thread']['id']
     title = thread['thread'].get('title', 'Untitled')
-    updated_usec = thread['thread']['updated_usec']
 
     # Get full thread content if not already included
     if 'html' not in thread:
@@ -107,17 +157,25 @@ def export_document(client, thread, output_dir):
             return False
         thread = full_thread
 
-    # Create filename
-    timestamp = datetime.fromtimestamp(updated_usec / 1000000)
-    date_str = timestamp.strftime("%Y%m%d_%H%M%S")
     safe_title = sanitize_filename(title)
-    filename = f"{date_str}_{thread_id}_{safe_title}.html"
-    filepath = output_dir / filename
+    base_name = _pick_base_name(safe_title, thread_id, index)
+    html_filename = f"{base_name}.html"
+    html_path = output_dir / html_filename
 
-    # Save HTML content (html is at top level, not nested in thread)
+    # If this thread was previously exported under a different name, remove the old file
+    previous_base = index.get(thread_id)
+    if previous_base and previous_base != base_name:
+        stale = output_dir / f"{previous_base}.html"
+        if stale.exists():
+            try:
+                stale.unlink()
+                print(f"  - Removed stale: {stale.name}")
+            except OSError as e:
+                print(f"  ! Could not remove stale file {stale.name}: {e}")
+
     html_content = thread.get('html', '')
 
-    # Create a complete HTML document
+    # Wrap HTML in a complete document
     full_html = f"""<!DOCTYPE html>
 <html>
 <head>
@@ -142,12 +200,13 @@ def export_document(client, thread, output_dir):
 </html>"""
 
     try:
-        with open(filepath, 'w', encoding='utf-8') as f:
+        with open(html_path, 'w', encoding='utf-8') as f:
             f.write(full_html)
-        print(f"  ✓ Exported: {filename}")
+        index[thread_id] = base_name
+        print(f"  ✓ Exported: {html_filename}")
         return True
     except Exception as e:
-        print(f"  ✗ Error saving {filename}: {e}")
+        print(f"  ✗ Error saving {html_filename}: {e}")
         return False
 
 
@@ -162,6 +221,9 @@ def export_all_documents(client, output_dir, days=None):
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Load the persistent index used to detect renames and collisions
+    index = _load_index(output_dir)
 
     # Calculate timestamp threshold if filtering by days
     max_updated_usec = None
@@ -184,7 +246,7 @@ def export_all_documents(client, output_dir, days=None):
         batch_count += 1
         print(f"Fetching batch {batch_count}...")
 
-        result = client.get_recent_threads(max_updated_usec=max_updated_usec, count=100)
+        result = client.get_recent_threads(max_updated_usec=max_updated_usec)
 
         if not result:
             print("Error fetching threads")
@@ -215,8 +277,8 @@ def export_all_documents(client, output_dir, days=None):
 
         all_threads.extend(filtered_threads)
 
-        # If we got fewer than 100 threads or we've filtered out older threads, we're done
-        if len(threads_dict) < 100 or (min_updated_usec and len(filtered_threads) < len(threads_list)):
+        # If we got fewer than MAX_THREADS_PER_REQUEST threads or we've filtered out older threads, we're done
+        if len(threads_dict) < QuipClient.MAX_THREADS_PER_REQUEST or (min_updated_usec and len(filtered_threads) < len(threads_list)):
             break
 
         # Update max_updated_usec for pagination (use the oldest thread in this batch)
@@ -233,18 +295,19 @@ def export_all_documents(client, output_dir, days=None):
     for i, thread in enumerate(all_threads, 1):
         title = thread['thread'].get('title', 'Untitled')
         print(f"[{i}/{len(all_threads)}] Processing: {title}")
-        if export_document(client, thread, output_dir):
+        if export_document(client, thread, output_dir, index):
             success_count += 1
 
         # Rate limiting
         if i < len(all_threads):
             time.sleep(0.3)
 
-    print(f"\n{'='*60}")
+    # Persist the updated index for the next run
+    _save_index(output_dir, index)
+
     print(f"Export complete!")
     print(f"  Successfully exported: {success_count}/{len(all_threads)} documents")
     print(f"  Output directory: {output_dir}")
-    print(f"{'='*60}")
 
     # Save metadata
     metadata = {
