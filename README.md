@@ -1,14 +1,21 @@
 # Quip Document Exporter
 
+> **Salesforce is retiring Quip.** If you still have content in Quip, you can
+> use this Python script to bulk-export all of your documents to local HTML
+> files before access goes away. See the official
+> [Quip retirement notice](https://help.salesforce.com/s/articleView?id=001182777&type=1)
+> for timelines.
+
 A Python script to export your Quip documents to local disk, with support for incremental backups.
 
 ## Features
 
-- Export all Quip documents or filter by date (e.g., past 1 day)
-- Saves documents as HTML files with proper formatting
+- Export **all** Quip documents in your account, or filter by date (e.g., past 1 day)
+- Saves documents as standalone HTML files with proper formatting (preserves Chinese / Unicode titles)
+- Stable filenames keyed by document title — re-running overwrites instead of creating duplicates
+- Detects renames and disambiguates same-title collisions via a hidden `.quip_index.json`
 - Includes metadata (document ID, title, last updated timestamp)
-- Rate-limited to be respectful to the API
-- Creates export metadata for tracking
+- Rate-limited to be respectful to the Quip API
 
 ## Setup
 
